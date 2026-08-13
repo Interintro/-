@@ -1,0 +1,61 @@
+--Расчёт DAU, WAU, MAU
+--DAU
+SELECT 	date_trunc('day',start_session) as day
+		, count(distinct id_user) as DAU
+FROM skygame.game_sessions
+GROUP by day
+--WAU 
+SELECT 	  date_trunc('week',start_session) as week
+		, date_part('week',start_session) as part_week
+		, count(distinct id_user) as WAU
+FROM skygame.game_sessions
+GROUP by week, part_week
+--MAU
+SELECT 	  date_trunc('month',start_session) as month
+		, date_part('month', start_session) as part_month
+		, count(distinct id_user) as MAU
+FROM skygame.game_sessions
+GROUP by month, part_month
+Вывод: эффект от проведенной акции положительный, так как наблюдается скачок пользователей в марте 2023 года
+
+--Подсчет самых вовлечённых игроков
+SELECT    gs.id_user
+	, sum(extract(epoch from (end_session - start_session))) / 60 as session_minutes
+FROM skygame.game_sessions gs
+JOIN skygame.users su
+ON su.id_user=gs.id_user
+WHERE end_session is not null
+AND date_part('year', reg_date) = 2022
+GROUP BY gs.id_user
+ORDER BY session_minutes desc
+LIMIT 25
+
+--Поиск «битых» строк и их доли от общего числа строк
+SELECT    sum(case when end_session is null then 1.0 else 0.0 end) as null_session
+               , sum(case when end_session is null then 1.0 else 0.0 end)/count(*) as share_null_session
+	, sum(case when dev_type = 'ios' and end_session is null then 1.0 else 0.0 end)/sum(case when dev_type = 'ios' then 1.0 else 0.0 end) as share_error_ios
+	, sum(case when dev_type = 'android' and end_session is null then 1.0 else 0.0 end)/ sum(case when dev_type = 'android' then 1.0 else 0.0 end) as share_error_android
+	, sum(case when dev_type = 'ios' and end_session is null then 1.0 else 0.0 end)/ sum(case when end_session is null then 1.0 else 0.0 end)*100 as procent_ios
+	, sum(case when dev_type = 'android' and end_session is null then 1.0 else 0.0 end)/ sum(case when end_session is null then 1.0 else 0.0 end)*100 as procent_android
+FROM skygame.users as us
+JOIN skygame.game_sessions as gs
+	ON us.id_user = gs.id_user
+
+--Проверка гипотезы: в ноябре и декабре 2022 года из-за более дорогой и таргетированной рекламы мы приобрели более “лояльных” игроков, которые больше времени посвящают нашей игре
+SELECT  case when reg_date between '2022-11-01' and '2022-12-31'  then '11-12.2022' else 'other' end as kogort
+	, avg(end_session - start_session) as avg_len
+FROM skygame.users u
+	LEFT JOIN skygame.game_sessions g 
+	ON u.id_user = g.id_user
+	AND (g.end_session - g.start_session) > interval '5 minute'
+	GROUP BY kogort
+
+--Расчет К-фактора игры
+SELECT 	  sum(coalesce(ref_reg, 0)) sum_reg
+	, count (distinct u.id_user) cnt_users
+	, sum(coalesce(ref_reg, 0))/count (distinct u.id_user) as k_faktor
+	, count(distinct u.id_user)/count(distinct date_trunc ('month', reg_date))::float as avg_cohort_volume
+	, count(distinct u.id_user)/count(distinct date_trunc ('month', reg_date))::float*sum(coalesce (ref_reg,0))/count(distinct u.id_user)::float as expected_volume
+FROM skygame.users u
+	LEFT JOIN skygame.referral r
+	ON u.id_user = r.id_user
